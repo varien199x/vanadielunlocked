@@ -1,5 +1,8 @@
 # Vanadiel Unlocked
 
+![FFXI](https://i.imgur.com/D0VQmOg.jpeg)
+
+
 **Play Final Fantasy XI solo, offline, on your own private server.**
 
 One-click installer that sets up a complete FFXI private server with LandSandBoat, pre-configured for solo play with boosted stats, faster leveling, and weaker enemies.
