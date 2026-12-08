@@ -1,77 +1,46 @@
 @echo off
+setlocal EnableExtensions EnableDelayedExpansion
+
 :: ============================================================
-:: Vanadiel Unlocked - Character Backup Script
-:: Backs up character data from MariaDB database
+:: Vanadiel Unlocked v2 - Character Database Backup
 :: ============================================================
 
-setlocal EnableDelayedExpansion
-
-:: Configuration
 set "BACKUP_DIR=C:\FFXI\backups"
-set "MARIADB_PATH=C:\Program Files\MariaDB 12.1\bin"
+set "MARIADB_BIN=C:\Program Files\MariaDB 11.4\bin"
+set "DB_HOST=127.0.0.1"
+set "DB_PORT=3306"
 set "DB_NAME=xidb"
 set "DB_USER=root"
 set "DB_PASS="
 
-:: Generate timestamp for backup filename
-for /f "tokens=2 delims==" %%I in ('wmic os get localdatetime /format:list') do set datetime=%%I
-set "TIMESTAMP=%datetime:~0,8%_%datetime:~8,6%"
-set "BACKUP_FILE=%BACKUP_DIR%\xidb_backup_%TIMESTAMP%.sql"
+for /f "usebackq delims=" %%I in (`powershell.exe -NoProfile -Command "Get-Date -Format yyyyMMdd_HHmmss"`) do set "TIMESTAMP=%%I"
+if not defined TIMESTAMP set "TIMESTAMP=manual"
 
-echo.
-echo  ========================================
-echo   Vanadiel Unlocked - Character Backup
-echo  ========================================
-echo.
+if not exist "%BACKUP_DIR%" mkdir "%BACKUP_DIR%"
+set "BACKUP_FILE=%BACKUP_DIR%\%DB_NAME%_backup_%TIMESTAMP%.sql"
 
-:: Create backup directory if it doesn't exist
-if not exist "%BACKUP_DIR%" (
-    echo Creating backup directory: %BACKUP_DIR%
-    mkdir "%BACKUP_DIR%"
-)
+set "DUMP_EXE="
+if exist "%MARIADB_BIN%\mariadb-dump.exe" set "DUMP_EXE=%MARIADB_BIN%\mariadb-dump.exe"
+if not defined DUMP_EXE if exist "%MARIADB_BIN%\mysqldump.exe" set "DUMP_EXE=%MARIADB_BIN%\mysqldump.exe"
 
-:: Check if mysqldump exists
-if not exist "%MARIADB_PATH%\mysqldump.exe" (
-    echo ERROR: mysqldump.exe not found!
-    echo Expected location: %MARIADB_PATH%\mysqldump.exe
-    echo.
-    echo Please edit MARIADB_PATH in this script.
+if not defined DUMP_EXE (
+    echo [ERROR] Neither mariadb-dump.exe nor mysqldump.exe found in "%MARIADB_BIN%".
     pause
     exit /b 1
 )
 
-echo Backing up database: %DB_NAME%
-echo Output file: %BACKUP_FILE%
-echo.
+echo Backing up "%DB_NAME%" to "%BACKUP_FILE%"...
+if defined DB_PASS set "MYSQL_PWD=%DB_PASS%"
+"%DUMP_EXE%" -h "%DB_HOST%" -P %DB_PORT% -u "%DB_USER%" --single-transaction --routines "%DB_NAME%" > "%BACKUP_FILE%"
+set "RC=%ERRORLEVEL%"
+set "MYSQL_PWD="
 
-:: Perform backup
-if defined DB_PASS (
-    "%MARIADB_PATH%\mysqldump.exe" -u %DB_USER% -p%DB_PASS% %DB_NAME% > "%BACKUP_FILE%"
-) else (
-    "%MARIADB_PATH%\mysqldump.exe" -u %DB_USER% %DB_NAME% > "%BACKUP_FILE%"
+if not "%RC%"=="0" (
+    echo [ERROR] Backup failed with exit code %RC%.
+    pause
+    exit /b %RC%
 )
 
-if %ERRORLEVEL% EQU 0 (
-    echo.
-    echo  ========================================
-    echo   Backup completed successfully!
-    echo  ========================================
-    echo.
-    echo  Backup saved to: %BACKUP_FILE%
-    echo.
-
-    :: Show file size
-    for %%A in ("%BACKUP_FILE%") do echo  File size: %%~zA bytes
-    echo.
-
-    :: List recent backups
-    echo  Recent backups in %BACKUP_DIR%:
-    dir /b /o-d "%BACKUP_DIR%\*.sql" 2>nul | findstr /n "^" | findstr "^[1-5]:"
-) else (
-    echo.
-    echo  ERROR: Backup failed!
-    echo  Check your database credentials and try again.
-)
-
-echo.
+for %%A in ("%BACKUP_FILE%") do echo [OK] Backup saved: "%BACKUP_FILE%" (%%~zA bytes)
 pause
+exit /b 0

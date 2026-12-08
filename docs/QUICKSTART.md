@@ -45,19 +45,18 @@ You need the official FFXI client files (free to download).
 
 ## Step 4: Set Up the Database
 
-After installation, you need to import the database:
+After installation, initialize the MariaDB schema and run LandSandBoat's `dbtool`:
 
-1. Open a command prompt as Administrator
-2. Navigate to the LandSandBoat folder:
-   ```cmd
-   cd C:\FFXI\landsandboat
-   ```
-3. Import the database:
-   ```cmd
-   mysql -u root < sql/main.sql
-   ```
+```cmd
+C:\FFXI\scripts\init_database.bat
+```
 
-Or use HeidiSQL/DBeaver to import the SQL files from `landsandboat/sql/`.
+Or manually:
+```cmd
+mariadb -u root < C:\FFXI\scripts\bootstrap_db.sql
+cd /d C:\FFXI\landsandboat
+python tools\dbtool.py update
+```
 
 ## Step 5: Start Playing!
 

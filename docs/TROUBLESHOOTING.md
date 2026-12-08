@@ -87,10 +87,10 @@ Set-ItemProperty -Path 'HKLM:\SOFTWARE\WOW6432Node\PlayOnlineUS\InstallFolder' -
 
 ### xi_map crashes on startup
 
-**Cause**: Database not set up or Lua syntax error
+**Cause**: Database not initialized or Lua syntax error
 
 **Solution**:
-1. Import database: `mysql -u root < sql/main.sql`
+1. Run the generated `scripts/init_database.bat` (runs `bootstrap_db.sql` + LandSandBoat `tools/dbtool.py update`)
 2. Check `settings/map.lua` for syntax errors
 3. Check `log/map-server.log` for details
 
@@ -136,12 +136,13 @@ Set-ItemProperty -Path 'HKLM:\SOFTWARE\WOW6432Node\PlayOnlineUS\InstallFolder' -
 
 ### SoloBoost not applying
 
-**Cause**: player.lua not modified or syntax error
+**Cause**: `solo_boost.lua` module not listed in `modules/init.txt` or `SOLO_BOOST_ENABLED = false`
 
 **Solution**:
-1. Verify `soloBoostEnabled = true` in `scripts/globals/player.lua`
-2. Log out completely and log back in
-3. Check for Lua syntax errors in log
+1. Verify `custom/lua/solo_boost.lua` is uncommented in `landsandboat/modules/init.txt`
+2. Verify `SOLO_BOOST_ENABLED = true` in `landsandboat/modules/custom/lua/solo_boost.lua`
+3. Restart `xi_map.exe` and log back in
+4. Check `landsandboat/log/map-server.log` for module load messages
 
 ### Character stuck or can't move
 

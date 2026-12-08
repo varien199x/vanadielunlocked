@@ -1,8 +1,9 @@
-# FFXI Preservation Kit Installer - Requirements
-# Install with: pip install -r requirements.txt
+# Vanadiel Unlocked v2 - Python Dependencies
+# Install with: pip install -r installer/requirements.txt
 
+cryptography>=50.0.0
 pyinstaller>=6.0.0
-pywin32>=300
+pywin32>=300; sys_platform == "win32"
 
-# Optional: For development/testing
-# pytest>=7.0.0
+# Development / test suite
+pytest>=8.0.0

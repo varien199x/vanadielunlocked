@@ -64,47 +64,24 @@ MOB_GIL_MULTIPLIER = 1.0,     -- Gil from mobs
 CASKET_DROP_RATE = 0.1,       -- 10% chance for treasure caskets
 ```
 
-## SoloBoost System
+## SoloBoost Module (LandSandBoat Native Module)
 
-SoloBoost applies automatic buffs when you log in. It's configured in `scripts/globals/player.lua`.
+SoloBoost applies automatic buffs when you log in via a native LandSandBoat Lua module at `landsandboat/modules/custom/lua/solo_boost.lua`, registered in `landsandboat/modules/init.txt`. It uses `Module:new('solo_boost')` and `m:addOverride('xi.player.onGameIn', ...)` so upstream `scripts/globals/player.lua` is never mutated.
 
-### Default SoloBoost Settings
+### Default SoloBoost Parameters
 
 ```lua
--- HP/MP Boost (+200% = 3x total)
-player:addStatusEffect(xi.effect.MAX_HP_BOOST, 200, 0, 0)
-player:addStatusEffect(xi.effect.MAX_MP_BOOST, 200, 0, 0)
-
--- Stat boosts (+50 to each)
-player:addMod(xi.mod.STR, 50)
-player:addMod(xi.mod.DEX, 50)
-player:addMod(xi.mod.VIT, 50)
-player:addMod(xi.mod.AGI, 50)
-player:addMod(xi.mod.INT, 50)
-player:addMod(xi.mod.MND, 50)
-player:addMod(xi.mod.CHR, 50)
-
--- Combat boosts (+200)
-player:addMod(xi.mod.ACC, 200)
-player:addMod(xi.mod.ATT, 200)
-player:addMod(xi.mod.DEF, 200)
-
--- Regen/Refresh
-player:addStatusEffect(xi.effect.REGEN, 100, 0, 0)
-player:addStatusEffect(xi.effect.REFRESH, 100, 0, 0)
+local SOLO_BOOST_ENABLED = true
+local HP_MP_BOOST_PCT = 200
+local STAT_BOOST = 50
+local COMBAT_BOOST = 200
+local REGEN_POWER = 100
+local REFRESH_POWER = 100
 ```
 
 ### Disabling SoloBoost
 
-In `scripts/globals/player.lua`, find:
-```lua
-local soloBoostEnabled = true
-```
-
-Change to:
-```lua
-local soloBoostEnabled = false
-```
+Re-run `python -m vanadiel install --target C:\FFXI --no-solo-boost`, or comment out `custom/lua/solo_boost.lua` in `landsandboat/modules/init.txt` (or set `SOLO_BOOST_ENABLED = false` in `modules/custom/lua/solo_boost.lua`). Note: after manual edits, re-run `python -m vanadiel install` if you want to re-sign `kit-manifest.pqc.json`.
 
 ### Customizing SoloBoost
 
@@ -151,7 +128,7 @@ MOUNT_SPEED = 80,    -- Mount speed
 After editing configuration files:
 
 1. **Lua files** (`main.lua`, `map.lua`): Restart `xi_map.exe`
-2. **Player scripts** (`player.lua`): Takes effect on next login
+2. **SoloBoost module** (`modules/custom/lua/solo_boost.lua`): Restart `xi_map.exe` and relog
 3. **Database changes**: May require server restart
 
 ### Quick Restart Script

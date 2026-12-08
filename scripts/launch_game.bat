@@ -1,65 +1,56 @@
 @echo off
+setlocal EnableExtensions EnableDelayedExpansion
+
 :: ============================================================
-:: Vanadiel Unlocked - Game Launcher
-:: Launches FFXI client via xiloader
+:: Vanadiel Unlocked v2 - Game Launcher (xiloader)
 :: ============================================================
 
-setlocal EnableDelayedExpansion
-
-:: Configuration - Edit these if needed
 set "INSTALL_PATH=C:\FFXI"
 set "FFXI_PATH=%INSTALL_PATH%\FINAL FANTASY XI"
 set "SERVER_IP=127.0.0.1"
-
-:: Default login (change these or leave blank for manual entry)
 set "USERNAME="
 set "PASSWORD="
 
-echo.
-echo  ========================================
-echo   Vanadiel Unlocked - Game Launcher
-echo  ========================================
-echo.
-
-:: Check if xiloader exists
-if not exist "%FFXI_PATH%\xiloader.exe" (
-    echo ERROR: xiloader.exe not found!
-    echo Expected location: %FFXI_PATH%\xiloader.exe
-    echo.
-    echo Please ensure xiloader is installed correctly.
-    pause
-    exit /b 1
-)
-
-:: Check if FFXI client files exist
 if not exist "%FFXI_PATH%\FFXi.dll" (
-    echo ERROR: FFXI client files not found!
-    echo Expected location: %FFXI_PATH%
-    echo.
-    echo Please install the FFXI client first.
+    echo [ERROR] FFXI client files not found in "%FFXI_PATH%".
     pause
     exit /b 1
 )
 
-:: Navigate to FFXI directory
+if not exist "%FFXI_PATH%\xiloader.exe" (
+    echo [ERROR] xiloader.exe not found in "%FFXI_PATH%".
+    pause
+    exit /b 1
+)
+
+echo Checking login server on %SERVER_IP%:54231...
+powershell.exe -NoProfile -ExecutionPolicy Bypass -Command ^
+    "$deadline = (Get-Date).AddSeconds(20); " ^
+    "while ((Get-Date) -lt $deadline) { " ^
+    "  try { " ^
+    "    $c = New-Object System.Net.Sockets.TcpClient; " ^
+    "    $iar = $c.BeginConnect('%SERVER_IP%', 54231, $null, $null); " ^
+    "    if ($iar.AsyncWaitHandle.WaitOne(500, $false) -and $c.Connected) { $c.EndConnect($iar); $c.Close(); exit 0 } " ^
+    "    $c.Close() " ^
+    "  } catch {} " ^
+    "  Start-Sleep -Milliseconds 500 " ^
+    "}; exit 1"
+if errorlevel 1 (
+    echo [ERROR] LandSandBoat login server is not reachable on %SERVER_IP%:54231.
+    echo         Start the server first via launch_server.bat.
+    pause
+    exit /b 1
+)
+
 cd /d "%FFXI_PATH%"
-
-:: Launch xiloader
-echo Launching FFXI client...
-echo Server: %SERVER_IP%
-echo.
-
 if defined USERNAME (
     if defined PASSWORD (
-        echo Auto-login enabled for user: %USERNAME%
-        xiloader.exe --server %SERVER_IP% --hairpin --user %USERNAME% --pass %PASSWORD%
+        "%FFXI_PATH%\xiloader.exe" --server "%SERVER_IP%" --hairpin --user "%USERNAME%" --pass "%PASSWORD%"
     ) else (
-        xiloader.exe --server %SERVER_IP% --hairpin
+        "%FFXI_PATH%\xiloader.exe" --server "%SERVER_IP%" --hairpin
     )
 ) else (
-    xiloader.exe --server %SERVER_IP% --hairpin
+    "%FFXI_PATH%\xiloader.exe" --server "%SERVER_IP%" --hairpin
 )
 
-echo.
-echo Game closed.
-pause
+exit /b %ERRORLEVEL%
