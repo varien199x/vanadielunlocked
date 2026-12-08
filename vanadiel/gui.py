@@ -1,4 +1,10 @@
-"""Thread-safe dark-themed Tkinter GUI for Vanadiel Unlocked v2.
+"""Thread-safe Tkinter GUI for Vanadiel Unlocked v2 — Chiral Library v2 Design System.
+
+Applies the Chiral Library v2 architectural design tokens:
+  - Obsidian ground (#080b10), smoked panels (#0d121a), recessed fields (#06090e)
+  - Subtle hairline borders (#223042), elevated top highlight (#384c66)
+  - Strict flat 0px square geometry with 3x3px corner registration nubs
+  - Azure (#38bdf8 / #163f63), Mint (#22d3a6), Amber (#f5a623), Crimson (#ff4d5a)
 
 All background work runs on daemon threads and posts typed events onto a
 `queue.Queue`. The Tk main thread drains that queue via `root.after(50, ...)` —
@@ -7,7 +13,6 @@ no widget or messagebox is ever touched from a worker thread.
 
 from __future__ import annotations
 
-import json
 import queue
 import sys
 import threading
@@ -24,7 +29,6 @@ from vanadiel.config import (
     STARTING_GIL,
     XP_RATES,
     InstallConfig,
-    SoloBoostConfig,
     get_preset,
 )
 from vanadiel.landsandboat import InstallReport, StepStatus, install_kit
@@ -32,21 +36,31 @@ from vanadiel.pqc_manifest import DEFAULT_MANIFEST_FILENAME, verify_manifest
 from vanadiel.preflight import CheckStatus, PreflightReport, run_preflight
 from vanadiel.registry import apply_registry_plan, build_registry_plan, elevate_as_admin, is_admin
 
-# Restrained dark instrument palette (slate surfaces + Vana'diel warm brass accent)
-PALETTE = {
-    "bg": "#111418",
-    "surface": "#191E24",
-    "surface_alt": "#212830",
-    "border": "#2D3642",
-    "fg": "#E6ECF2",
-    "muted": "#92A0AE",
-    "accent": "#C8A96B",
-    "accent_active": "#D7BB82",
-    "pass": "#3FB978",
-    "warn": "#E0A44B",
-    "fail": "#E05D5D",
-    "skip": "#7C8A99",
+# Chiral Library v2 Architectural Design System Tokens
+PALETTE: dict[str, str] = {
+    "ground": "#080b10",
+    "panel": "#0d121a",
+    "field": "#06090e",
+    "border": "#223042",
+    "highlight": "#384c66",
+    "ink_primary": "#eef4fb",
+    "ink_secondary": "#dfe7f1",
+    "ink_muted": "#9cb0c7",
+    "ink_dim": "#8094ab",
+    "azure": "#38bdf8",
+    "azure_fill": "#163f63",
+    "azure_hover": "#1d4f7c",
+    "mint": "#22d3a6",
+    "amber": "#f5a623",
+    "crimson": "#ff4d5a",
 }
+
+FONT_DISPLAY = ("Segoe UI", 14, "bold")
+FONT_LABEL = ("Segoe UI", 9)
+FONT_LABEL_BOLD = ("Segoe UI", 9, "bold")
+FONT_MONO = ("Consolas", 9)
+FONT_MONO_BOLD = ("Consolas", 9, "bold")
+FONT_MONO_SM = ("Consolas", 8)
 
 
 class VanadielApp:
@@ -54,14 +68,18 @@ class VanadielApp:
 
     def __init__(self, initial_tab: str = "installer") -> None:
         self.root = tk.Tk()
-        self.root.title("Vanadiel Unlocked v2 — Solo FFXI / LandSandBoat Kit")
-        self.root.geometry("920x740")
-        self.root.minsize(820, 640)
-        self.root.configure(bg=PALETTE["bg"])
+        self.root.title("VANADIEL UNLOCKED // v2.0 — Solo FFXI LandSandBoat Kit")
+        self.root.geometry("960x760")
+        self.root.minsize(840, 650)
+        self.root.configure(bg=PALETTE["ground"])
 
         self._events: queue.Queue[tuple[str, Any]] = queue.Queue()
         self._busy = False
         self._last_report: PreflightReport | None = None
+        self._active_tab = "installer"
+        self._tab_frames: dict[str, tk.Frame] = {}
+        self._tab_buttons: dict[str, tuple[tk.Button, tk.Frame]] = {}
+        self._action_buttons: list[tk.Button] = []
 
         self._load_icon()
         self._configure_styles()
@@ -77,7 +95,7 @@ class VanadielApp:
         self.apply_reg_var = tk.BooleanVar(value=is_admin())
         self.dry_run_var = tk.BooleanVar(value=False)
         self.progress_var = tk.DoubleVar(value=0.0)
-        self.status_var = tk.StringVar(value="Ready.")
+        self.status_var = tk.StringVar(value="READY // IDLE")
         self.manifest_path_var = tk.StringVar(
             value=str(DEFAULT_INSTALL_PATH / DEFAULT_MANIFEST_FILENAME)
         )
@@ -106,341 +124,652 @@ class VanadielApp:
         except tk.TclError:
             pass
 
-        style.configure(".", background=PALETTE["bg"], foreground=PALETTE["fg"], font=("Segoe UI", 10))
-        style.configure("TFrame", background=PALETTE["bg"])
-        style.configure("Card.TFrame", background=PALETTE["surface"], relief="flat")
-        style.configure("TLabel", background=PALETTE["bg"], foreground=PALETTE["fg"])
-        style.configure("Card.TLabel", background=PALETTE["surface"], foreground=PALETTE["fg"])
-        style.configure("Muted.TLabel", background=PALETTE["bg"], foreground=PALETTE["muted"], font=("Segoe UI", 9))
-        style.configure("CardMuted.TLabel", background=PALETTE["surface"], foreground=PALETTE["muted"], font=("Segoe UI", 9))
-        style.configure("Title.TLabel", background=PALETTE["bg"], foreground=PALETTE["fg"], font=("Segoe UI", 16, "bold"))
-        style.configure("Section.TLabel", background=PALETTE["surface"], foreground=PALETTE["accent"], font=("Segoe UI", 10, "bold"))
-
         style.configure(
-            "TNotebook",
-            background=PALETTE["bg"],
-            borderwidth=0,
-            tabmargins=(0, 0, 0, 0),
-        )
-        style.configure(
-            "TNotebook.Tab",
-            background=PALETTE["surface"],
-            foreground=PALETTE["muted"],
-            padding=(16, 8),
-            borderwidth=0,
-            font=("Segoe UI", 10),
-        )
-        style.map(
-            "TNotebook.Tab",
-            background=[("selected", PALETTE["surface_alt"])],
-            foreground=[("selected", PALETTE["accent"])],
-        )
-
-        style.configure(
-            "TButton",
-            background=PALETTE["surface_alt"],
-            foreground=PALETTE["fg"],
+            "Chiral.TCombobox",
+            fieldbackground=PALETTE["field"],
+            background=PALETTE["panel"],
+            foreground=PALETTE["ink_primary"],
+            arrowcolor=PALETTE["azure"],
             bordercolor=PALETTE["border"],
-            padding=(12, 6),
+            lightcolor=PALETTE["border"],
+            darkcolor=PALETTE["border"],
+            relief="flat",
+            borderwidth=1,
+            padding=(6, 4),
+            font=FONT_MONO,
         )
         style.map(
-            "TButton",
-            background=[("active", PALETTE["border"]), ("disabled", PALETTE["surface"])],
-            foreground=[("disabled", PALETTE["skip"])],
+            "Chiral.TCombobox",
+            fieldbackground=[("readonly", PALETTE["field"])],
+            foreground=[("readonly", PALETTE["ink_primary"])],
+            bordercolor=[("focus", PALETTE["azure"]), ("hover", PALETTE["highlight"])],
         )
+
+        # Style dropdown listbox colors for combobox popdowns
+        self.root.option_add("*TCombobox*Listbox.background", PALETTE["field"])
+        self.root.option_add("*TCombobox*Listbox.foreground", PALETTE["ink_primary"])
+        self.root.option_add("*TCombobox*Listbox.selectBackground", PALETTE["azure_fill"])
+        self.root.option_add("*TCombobox*Listbox.selectForeground", PALETTE["ink_primary"])
+        self.root.option_add("*TCombobox*Listbox.font", FONT_MONO)
+
         style.configure(
-            "Accent.TButton",
-            background=PALETTE["accent"],
-            foreground="#111418",
-            font=("Segoe UI", 10, "bold"),
-            padding=(16, 7),
-        )
-        style.map(
-            "Accent.TButton",
-            background=[("active", PALETTE["accent_active"]), ("disabled", PALETTE["surface_alt"])],
-            foreground=[("disabled", PALETTE["skip"])],
+            "Chiral.Horizontal.TProgressbar",
+            troughcolor=PALETTE["field"],
+            background=PALETTE["azure"],
+            bordercolor=PALETTE["border"],
+            lightcolor=PALETTE["azure"],
+            darkcolor=PALETTE["azure"],
+            relief="flat",
+            borderwidth=1,
+            thickness=5,
         )
 
         style.configure(
-            "TEntry",
-            fieldbackground=PALETTE["surface_alt"],
-            foreground=PALETTE["fg"],
-            insertcolor=PALETTE["fg"],
+            "Chiral.Vertical.TScrollbar",
+            background=PALETTE["panel"],
+            troughcolor=PALETTE["field"],
             bordercolor=PALETTE["border"],
-        )
-        style.configure(
-            "TCombobox",
-            fieldbackground=PALETTE["surface_alt"],
-            background=PALETTE["surface_alt"],
-            foreground=PALETTE["fg"],
-            arrowcolor=PALETTE["accent"],
-        )
-        style.map("TCombobox", fieldbackground=[("readonly", PALETTE["surface_alt"])])
-        style.configure(
-            "Card.TCheckbutton",
-            background=PALETTE["surface"],
-            foreground=PALETTE["fg"],
-        )
-        style.map("Card.TCheckbutton", background=[("active", PALETTE["surface"])])
-        style.configure(
-            "Horizontal.TProgressbar",
-            troughcolor=PALETTE["surface_alt"],
-            background=PALETTE["accent"],
+            arrowcolor=PALETTE["ink_dim"],
+            relief="flat",
             borderwidth=0,
-            thickness=6,
         )
+
+    # ------------------------------------------------------------------
+    # Architectural Primitives (flat 0px panels, hairlines, buttons)
+    # ------------------------------------------------------------------
+
+    def _make_panel(self, parent: tk.Widget, *, pad: int = 12) -> tuple[tk.Frame, tk.Frame]:
+        """Create a smoked flat panel with 1px hairline border + top highlight edge."""
+        outer = tk.Frame(
+            parent,
+            bg=PALETTE["panel"],
+            bd=0,
+            relief="flat",
+            highlightthickness=1,
+            highlightbackground=PALETTE["border"],
+            highlightcolor=PALETTE["border"],
+        )
+        # 1px elevated top highlight rule
+        tk.Frame(outer, bg=PALETTE["highlight"], height=1, bd=0).pack(fill=tk.X, side=tk.TOP)
+        inner = tk.Frame(outer, bg=PALETTE["panel"], bd=0, padx=pad, pady=pad)
+        inner.pack(fill=tk.BOTH, expand=True)
+        return outer, inner
+
+    def _make_entry(self, parent: tk.Widget, textvariable: tk.StringVar) -> tk.Entry:
+        """Create a recessed flat 0px monospace entry."""
+        return tk.Entry(
+            parent,
+            textvariable=textvariable,
+            bg=PALETTE["field"],
+            fg=PALETTE["ink_primary"],
+            insertbackground=PALETTE["azure"],
+            selectbackground=PALETTE["azure_fill"],
+            selectforeground=PALETTE["ink_primary"],
+            relief="flat",
+            bd=0,
+            highlightthickness=1,
+            highlightbackground=PALETTE["border"],
+            highlightcolor=PALETTE["azure"],
+            font=FONT_MONO,
+        )
+
+    def _make_button(
+        self,
+        parent: tk.Widget,
+        text: str,
+        command: Callable[[], None],
+        *,
+        primary: bool = False,
+        track_busy: bool = True,
+    ) -> tk.Button:
+        """Create a strict flat 0px square button with Chiral border framing."""
+        bg = PALETTE["azure_fill"] if primary else PALETTE["panel"]
+        hover_bg = PALETTE["azure_hover"] if primary else "#151e2b"
+        fg = PALETTE["ink_primary"] if primary else PALETTE["ink_secondary"]
+        border = PALETTE["azure"] if primary else PALETTE["border"]
+        font = FONT_MONO_BOLD if primary else FONT_MONO
+
+        frame = tk.Frame(
+            parent,
+            bg=border,
+            bd=0,
+            padx=1,
+            pady=1,
+            relief="flat",
+        )
+        btn = tk.Button(
+            frame,
+            text=text.upper(),
+            command=command,
+            bg=bg,
+            fg=fg,
+            activebackground=hover_bg,
+            activeforeground=PALETTE["ink_primary"],
+            disabledforeground=PALETTE["ink_dim"],
+            relief="flat",
+            bd=0,
+            highlightthickness=0,
+            padx=14,
+            pady=6,
+            font=font,
+            cursor="hand2",
+        )
+        btn.pack(fill=tk.BOTH, expand=True)
+        btn._outer_frame = frame  # type: ignore[attr-defined]
+
+        def _on_enter(_evt: Any) -> None:
+            if str(btn.cget("state")) != "disabled":
+                btn.configure(bg=hover_bg)
+                if not primary:
+                    frame.configure(bg=PALETTE["highlight"])
+
+        def _on_leave(_evt: Any) -> None:
+            btn.configure(bg=bg)
+            frame.configure(bg=border)
+
+        btn.bind("<Enter>", _on_enter)
+        btn.bind("<Leave>", _on_leave)
+        if track_busy:
+            self._action_buttons.append(btn)
+        return btn
+
+    def _pack_btn(self, btn: tk.Button, **pack_kwargs: Any) -> None:
+        outer: tk.Frame = btn._outer_frame  # type: ignore[attr-defined]
+        outer.pack(**pack_kwargs)
+
+    def _make_checkbox(
+        self, parent: tk.Widget, text: str, variable: tk.BooleanVar
+    ) -> tk.Checkbutton:
+        return tk.Checkbutton(
+            parent,
+            text=text,
+            variable=variable,
+            bg=PALETTE["panel"],
+            fg=PALETTE["ink_secondary"],
+            activebackground=PALETTE["panel"],
+            activeforeground=PALETTE["ink_primary"],
+            selectcolor=PALETTE["field"],
+            highlightthickness=0,
+            bd=0,
+            relief="flat",
+            font=FONT_LABEL,
+            anchor="w",
+        )
+
+    def _make_registration_bar(self, parent: tk.Widget, *, nub_color: str) -> tk.Canvas:
+        """Render a 1px architectural hairline with 3x3px corner registration nubs."""
+        canvas = tk.Canvas(
+            parent,
+            height=5,
+            bg=PALETTE["panel"],
+            bd=0,
+            highlightthickness=0,
+        )
+
+        def _redraw(event: Any) -> None:
+            w = max(event.width, 10)
+            canvas.delete("all")
+            # Horizontal hairline across center
+            canvas.create_line(0, 2, w, 2, fill=PALETTE["border"], width=1)
+            # 3x3px registration nubs at left and right corners
+            canvas.create_rectangle(0, 1, 3, 4, fill=nub_color, outline="")
+            canvas.create_rectangle(w - 3, 1, w, 4, fill=nub_color, outline="")
+
+        canvas.bind("<Configure>", _redraw)
+        return canvas
+
+    def _make_telemetry_console(
+        self, parent: tk.Widget, column_header: str
+    ) -> tk.Text:
+        """Create a recessed flat monospace telemetry console with hairline framing."""
+        shell = tk.Frame(
+            parent,
+            bg=PALETTE["field"],
+            bd=0,
+            relief="flat",
+            highlightthickness=1,
+            highlightbackground=PALETTE["border"],
+            highlightcolor=PALETTE["border"],
+        )
+        shell.pack(fill=tk.BOTH, expand=True)
+
+        # Elevated top highlight + telemetry header strip
+        tk.Frame(shell, bg=PALETTE["highlight"], height=1, bd=0).pack(fill=tk.X)
+        hdr = tk.Frame(shell, bg=PALETTE["panel"], padx=10, pady=5)
+        hdr.pack(fill=tk.X)
+        tk.Label(
+            hdr,
+            text=column_header,
+            bg=PALETTE["panel"],
+            fg=PALETTE["ink_dim"],
+            font=FONT_MONO_SM,
+            anchor="w",
+        ).pack(side=tk.LEFT)
+        tk.Frame(shell, bg=PALETTE["border"], height=1, bd=0).pack(fill=tk.X)
+
+        body = tk.Frame(shell, bg=PALETTE["field"], bd=0)
+        body.pack(fill=tk.BOTH, expand=True)
+
+        text = tk.Text(
+            body,
+            bg=PALETTE["field"],
+            fg=PALETTE["ink_secondary"],
+            insertbackground=PALETTE["azure"],
+            selectbackground=PALETTE["azure_fill"],
+            selectforeground=PALETTE["ink_primary"],
+            relief="flat",
+            bd=0,
+            highlightthickness=0,
+            wrap=tk.WORD,
+            font=FONT_MONO,
+            padx=10,
+            pady=8,
+            state=tk.DISABLED,
+        )
+        scroll = ttk.Scrollbar(
+            body,
+            orient=tk.VERTICAL,
+            command=text.yview,
+            style="Chiral.Vertical.TScrollbar",
+        )
+        text.configure(yscrollcommand=scroll.set)
+        scroll.pack(side=tk.RIGHT, fill=tk.Y)
+        text.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+
+        text.tag_configure("pass", foreground=PALETTE["mint"])
+        text.tag_configure("warn", foreground=PALETTE["amber"])
+        text.tag_configure("fail", foreground=PALETTE["crimson"])
+        text.tag_configure("skip", foreground=PALETTE["ink_dim"])
+        text.tag_configure("muted", foreground=PALETTE["ink_muted"])
+        text.tag_configure("accent", foreground=PALETTE["azure"], font=FONT_MONO_BOLD)
+        return text
+
+    # ------------------------------------------------------------------
+    # Layout Construction
+    # ------------------------------------------------------------------
 
     def _build_layout(self) -> None:
-        container = ttk.Frame(self.root, padding=18)
+        container = tk.Frame(self.root, bg=PALETTE["ground"], padx=16, pady=14)
         container.pack(fill=tk.BOTH, expand=True)
 
-        # Header bar
-        header = ttk.Frame(container)
-        header.pack(fill=tk.X, pady=(0, 12))
+        # 1. Architectural Top Header Bar with 3x3px corner registration nubs
+        header_shell = tk.Frame(
+            container,
+            bg=PALETTE["panel"],
+            bd=0,
+            relief="flat",
+            highlightthickness=1,
+            highlightbackground=PALETTE["border"],
+        )
+        header_shell.pack(fill=tk.X, pady=(0, 10))
 
-        title_col = ttk.Frame(header)
+        # Top highlight + corner registration canvas strip
+        tk.Frame(header_shell, bg=PALETTE["highlight"], height=1, bd=0).pack(fill=tk.X)
+        self._make_registration_bar(header_shell, nub_color=PALETTE["azure"]).pack(
+            fill=tk.X, padx=1, pady=(2, 0)
+        )
+
+        header_body = tk.Frame(header_shell, bg=PALETTE["panel"], padx=14, pady=10)
+        header_body.pack(fill=tk.X)
+
+        title_col = tk.Frame(header_body, bg=PALETTE["panel"])
         title_col.pack(side=tk.LEFT, fill=tk.X, expand=True)
-        ttk.Label(title_col, text="VANADIEL UNLOCKED v2", style="Title.TLabel").pack(anchor="w")
-        ttk.Label(
-            title_col,
-            text="Offline Solo FFXI LandSandBoat Kit  |  CNSA 2.0 ML-DSA-87 + SHA-384 Integrity",
-            style="Muted.TLabel",
-        ).pack(anchor="w", pady=(2, 0))
-
-        admin_state = "ADMIN" if is_admin() else "STANDARD USER"
-        admin_color = PALETTE["pass"] if is_admin() else PALETTE["warn"]
-        badge_frame = ttk.Frame(header)
-        badge_frame.pack(side=tk.RIGHT)
         tk.Label(
-            badge_frame,
-            text=admin_state,
-            bg=PALETTE["surface_alt"],
-            fg=admin_color,
-            font=("Consolas", 9, "bold"),
+            title_col,
+            text="V A N A D I E L   U N L O C K E D",
+            bg=PALETTE["panel"],
+            fg=PALETTE["ink_primary"],
+            font=FONT_DISPLAY,
+            anchor="w",
+        ).pack(anchor="w")
+        tk.Label(
+            title_col,
+            text="REV 2.0  //  OFFLINE SOLO FFXI LANDSANDBOAT KIT  //  CNSA 2.0 ML-DSA-87 + SHA-384",
+            bg=PALETTE["panel"],
+            fg=PALETTE["ink_muted"],
+            font=FONT_MONO_SM,
+            anchor="w",
+        ).pack(anchor="w", pady=(3, 0))
+
+        right_col = tk.Frame(header_body, bg=PALETTE["panel"])
+        right_col.pack(side=tk.RIGHT)
+
+        elevated = is_admin()
+        badge_fg = PALETTE["mint"] if elevated else PALETTE["amber"]
+        badge_text = "PRIVILEGE: ADMIN" if elevated else "PRIVILEGE: STANDARD"
+        badge_box = tk.Frame(
+            right_col,
+            bg=PALETTE["field"],
+            highlightthickness=1,
+            highlightbackground=badge_fg,
             padx=10,
             pady=4,
-        ).pack(side=tk.RIGHT)
-        if not is_admin() and sys.platform == "win32":
-            ttk.Button(
-                badge_frame,
-                text="Restart as Admin",
-                command=self._on_restart_admin,
-            ).pack(side=tk.RIGHT, padx=(0, 8))
+        )
+        badge_box.pack(side=tk.RIGHT)
+        tk.Label(
+            badge_box,
+            text=badge_text,
+            bg=PALETTE["field"],
+            fg=badge_fg,
+            font=FONT_MONO_BOLD,
+        ).pack()
 
-        # Target path bar shared across tabs
-        path_card = ttk.Frame(container, style="Card.TFrame", padding=12)
-        path_card.pack(fill=tk.X, pady=(0, 12))
-        ttk.Label(path_card, text="Kit Root Path", style="CardMuted.TLabel").pack(anchor="w")
-        path_row = ttk.Frame(path_card, style="Card.TFrame")
-        path_row.pack(fill=tk.X, pady=(4, 0))
-        ttk.Entry(path_row, textvariable=self.target_var).pack(side=tk.LEFT, fill=tk.X, expand=True)
-        ttk.Button(path_row, text="Browse...", command=self._browse_target).pack(side=tk.LEFT, padx=(8, 0))
+        if not elevated and sys.platform == "win32":
+            elev_btn = self._make_button(
+                right_col, "Elevate UAC", self._on_restart_admin, primary=False, track_busy=False
+            )
+            self._pack_btn(elev_btn, side=tk.RIGHT, padx=(0, 8))
 
-        # Tabs
-        self.notebook = ttk.Notebook(container)
-        self.notebook.pack(fill=tk.BOTH, expand=True)
+        self._make_registration_bar(header_shell, nub_color=PALETTE["highlight"]).pack(
+            fill=tk.X, padx=1, pady=(0, 2)
+        )
 
-        self.tab_setup = ttk.Frame(self.notebook, padding=(0, 12, 0, 0))
-        self.tab_diag = ttk.Frame(self.notebook, padding=(0, 12, 0, 0))
-        self.tab_manifest = ttk.Frame(self.notebook, padding=(0, 12, 0, 0))
+        # 2. Shared Target Root Path Panel
+        path_outer, path_inner = self._make_panel(container, pad=10)
+        path_outer.pack(fill=tk.X, pady=(0, 10))
+        tk.Label(
+            path_inner,
+            text="KIT TARGET ROOT DIRECTORY",
+            bg=PALETTE["panel"],
+            fg=PALETTE["ink_dim"],
+            font=FONT_MONO_SM,
+        ).pack(anchor="w")
+        path_row = tk.Frame(path_inner, bg=PALETTE["panel"])
+        path_row.pack(fill=tk.X, pady=(5, 0))
+        self._make_entry(path_row, self.target_var).pack(
+            side=tk.LEFT, fill=tk.X, expand=True, ipady=5
+        )
+        browse_btn = self._make_button(
+            path_row, "Browse...", self._browse_target, primary=False, track_busy=False
+        )
+        self._pack_btn(browse_btn, side=tk.LEFT, padx=(8, 0))
 
-        self.notebook.add(self.tab_setup, text="Setup & Presets")
-        self.notebook.add(self.tab_diag, text="Diagnostics & Troubleshooter")
-        self.notebook.add(self.tab_manifest, text="ML-DSA-87 Integrity")
+        # 3. Architectural Flat Tab Strip
+        nav_strip = tk.Frame(container, bg=PALETTE["ground"])
+        nav_strip.pack(fill=tk.X)
+
+        tab_specs = [
+            ("installer", "01  SETUP & PRESETS"),
+            ("troubleshooter", "02  DIAGNOSTICS & TROUBLESHOOTER"),
+            ("manifest", "03  ML-DSA-87 INTEGRITY"),
+        ]
+        for tab_key, label in tab_specs:
+            holder = tk.Frame(nav_strip, bg=PALETTE["ground"])
+            holder.pack(side=tk.LEFT, padx=(0, 4))
+            btn = tk.Button(
+                holder,
+                text=label,
+                command=lambda k=tab_key: self._select_initial_tab(k),
+                bg=PALETTE["panel"],
+                fg=PALETTE["ink_muted"],
+                activebackground=PALETTE["panel"],
+                activeforeground=PALETTE["ink_primary"],
+                relief="flat",
+                bd=0,
+                highlightthickness=1,
+                highlightbackground=PALETTE["border"],
+                padx=14,
+                pady=7,
+                font=FONT_MONO_BOLD,
+                cursor="hand2",
+            )
+            btn.pack(fill=tk.X)
+            indicator = tk.Frame(holder, bg=PALETTE["border"], height=2, bd=0)
+            indicator.pack(fill=tk.X)
+            self._tab_buttons[tab_key] = (btn, indicator)
+
+        # Hairline divider below tab strip
+        tk.Frame(container, bg=PALETTE["border"], height=1, bd=0).pack(fill=tk.X, pady=(0, 10))
+
+        # 4. Tab Content Stage
+        self._stage = tk.Frame(container, bg=PALETTE["ground"])
+        self._stage.pack(fill=tk.BOTH, expand=True)
+
+        self.tab_setup = tk.Frame(self._stage, bg=PALETTE["ground"])
+        self.tab_diag = tk.Frame(self._stage, bg=PALETTE["ground"])
+        self.tab_manifest = tk.Frame(self._stage, bg=PALETTE["ground"])
+
+        self._tab_frames = {
+            "installer": self.tab_setup,
+            "troubleshooter": self.tab_diag,
+            "manifest": self.tab_manifest,
+        }
 
         self._build_setup_tab()
         self._build_diag_tab()
         self._build_manifest_tab()
 
-        # Footer progress & status
-        footer = ttk.Frame(container)
-        footer.pack(fill=tk.X, pady=(10, 0))
+        # 5. Footer Telemetry Progress & Status Bar
+        tk.Frame(container, bg=PALETTE["border"], height=1, bd=0).pack(fill=tk.X, pady=(10, 8))
+        footer = tk.Frame(container, bg=PALETTE["ground"])
+        footer.pack(fill=tk.X)
+
         ttk.Progressbar(
             footer,
             variable=self.progress_var,
             maximum=100,
-            style="Horizontal.TProgressbar",
+            style="Chiral.Horizontal.TProgressbar",
         ).pack(fill=tk.X)
-        status_row = ttk.Frame(footer)
-        status_row.pack(fill=tk.X, pady=(6, 0))
-        ttk.Label(status_row, textvariable=self.status_var, style="Muted.TLabel").pack(side=tk.LEFT)
-        ttk.Button(status_row, text="Close", command=self.root.destroy).pack(side=tk.RIGHT)
+
+        status_row = tk.Frame(footer, bg=PALETTE["ground"])
+        status_row.pack(fill=tk.X, pady=(8, 0))
+        tk.Label(
+            status_row,
+            textvariable=self.status_var,
+            bg=PALETTE["ground"],
+            fg=PALETTE["ink_muted"],
+            font=FONT_MONO_SM,
+            anchor="w",
+        ).pack(side=tk.LEFT)
+        close_btn = self._make_button(
+            status_row, "Close", self.root.destroy, primary=False, track_busy=False
+        )
+        self._pack_btn(close_btn, side=tk.RIGHT)
 
     def _build_setup_tab(self) -> None:
-        cfg_card = ttk.Frame(self.tab_setup, style="Card.TFrame", padding=14)
-        cfg_card.pack(fill=tk.X)
+        cfg_outer, cfg_inner = self._make_panel(self.tab_setup, pad=12)
+        cfg_outer.pack(fill=tk.X)
 
-        ttk.Label(cfg_card, text="SOLO BALANCE PRESET & OVERRIDES", style="Section.TLabel").pack(anchor="w", pady=(0, 8))
+        tk.Label(
+            cfg_inner,
+            text="SOLO BALANCE PRESET & LANDSANDBOAT OVERRIDES",
+            bg=PALETTE["panel"],
+            fg=PALETTE["azure"],
+            font=FONT_MONO_BOLD,
+        ).pack(anchor="w", pady=(0, 8))
 
-        grid = ttk.Frame(cfg_card, style="Card.TFrame")
+        grid = tk.Frame(cfg_inner, bg=PALETTE["panel"])
         grid.pack(fill=tk.X)
         grid.columnconfigure(1, weight=1)
         grid.columnconfigure(3, weight=1)
 
-        ttk.Label(grid, text="Preset:", style="Card.TLabel").grid(row=0, column=0, sticky="w", padx=(0, 8), pady=4)
+        tk.Label(grid, text="PRESET", bg=PALETTE["panel"], fg=PALETTE["ink_muted"], font=FONT_MONO_SM).grid(
+            row=0, column=0, sticky="w", padx=(0, 10), pady=4
+        )
         preset_box = ttk.Combobox(
-            grid, textvariable=self.preset_var, values=list(PRESETS.keys()), state="readonly"
+            grid,
+            textvariable=self.preset_var,
+            values=list(PRESETS.keys()),
+            state="readonly",
+            style="Chiral.TCombobox",
         )
         preset_box.grid(row=0, column=1, sticky="ew", padx=(0, 18), pady=4)
         preset_box.bind("<<ComboboxSelected>>", self._on_preset_selected)
 
-        ttk.Label(grid, text="XP Rate:", style="Card.TLabel").grid(row=0, column=2, sticky="w", padx=(0, 8), pady=4)
+        tk.Label(grid, text="XP RATE", bg=PALETTE["panel"], fg=PALETTE["ink_muted"], font=FONT_MONO_SM).grid(
+            row=0, column=2, sticky="w", padx=(0, 10), pady=4
+        )
         ttk.Combobox(
-            grid, textvariable=self.xp_var, values=list(XP_RATES.keys()), state="readonly"
+            grid,
+            textvariable=self.xp_var,
+            values=list(XP_RATES.keys()),
+            state="readonly",
+            style="Chiral.TCombobox",
         ).grid(row=0, column=3, sticky="ew", pady=4)
 
-        ttk.Label(grid, text="Mob Difficulty:", style="Card.TLabel").grid(row=1, column=0, sticky="w", padx=(0, 8), pady=4)
+        tk.Label(grid, text="MOB TUNING", bg=PALETTE["panel"], fg=PALETTE["ink_muted"], font=FONT_MONO_SM).grid(
+            row=1, column=0, sticky="w", padx=(0, 10), pady=4
+        )
         ttk.Combobox(
-            grid, textvariable=self.mob_var, values=list(MOB_DIFFICULTY.keys()), state="readonly"
+            grid,
+            textvariable=self.mob_var,
+            values=list(MOB_DIFFICULTY.keys()),
+            state="readonly",
+            style="Chiral.TCombobox",
         ).grid(row=1, column=1, sticky="ew", padx=(0, 18), pady=4)
 
-        ttk.Label(grid, text="Starting Gil:", style="Card.TLabel").grid(row=1, column=2, sticky="w", padx=(0, 8), pady=4)
+        tk.Label(grid, text="START GIL", bg=PALETTE["panel"], fg=PALETTE["ink_muted"], font=FONT_MONO_SM).grid(
+            row=1, column=2, sticky="w", padx=(0, 10), pady=4
+        )
         ttk.Combobox(
-            grid, textvariable=self.gil_var, values=list(STARTING_GIL.keys()), state="readonly"
+            grid,
+            textvariable=self.gil_var,
+            values=list(STARTING_GIL.keys()),
+            state="readonly",
+            style="Chiral.TCombobox",
         ).grid(row=1, column=3, sticky="ew", pady=4)
 
-        toggles = ttk.Frame(cfg_card, style="Card.TFrame")
-        toggles.pack(fill=tk.X, pady=(10, 0))
-        ttk.Checkbutton(
-            toggles,
-            text="Enable SoloBoost LandSandBoat Lua module (modules/custom/lua/solo_boost.lua)",
-            variable=self.solo_boost_var,
-            style="Card.TCheckbutton",
-        ).pack(anchor="w", pady=2)
-        ttk.Checkbutton(
-            toggles,
-            text="Clone LandSandBoat repository via git if missing",
-            variable=self.clone_lsb_var,
-            style="Card.TCheckbutton",
-        ).pack(anchor="w", pady=2)
-        ttk.Checkbutton(
-            toggles,
-            text="Apply Windows HKLM COM / ThreadingModel=Apartment registry keys (requires Admin)",
-            variable=self.apply_reg_var,
-            style="Card.TCheckbutton",
-        ).pack(anchor="w", pady=2)
-        ttk.Checkbutton(
-            toggles,
-            text="Dry-run mode (preview all steps without modifying disk or registry)",
-            variable=self.dry_run_var,
-            style="Card.TCheckbutton",
-        ).pack(anchor="w", pady=2)
+        tk.Frame(cfg_inner, bg=PALETTE["border"], height=1, bd=0).pack(fill=tk.X, pady=(10, 8))
 
-        actions = ttk.Frame(self.tab_setup)
-        actions.pack(fill=tk.X, pady=(10, 8))
-        self.install_btn = ttk.Button(
-            actions,
-            text="Generate & Sign Kit",
-            style="Accent.TButton",
-            command=self._on_install,
-        )
-        self.install_btn.pack(side=tk.LEFT)
-        self.preflight_btn = ttk.Button(
-            actions,
-            text="Run Preflight Checks",
-            command=self._on_run_diagnostics,
-        )
-        self.preflight_btn.pack(side=tk.LEFT, padx=(10, 0))
+        toggles = tk.Frame(cfg_inner, bg=PALETTE["panel"])
+        toggles.pack(fill=tk.X)
+        self._make_checkbox(
+            toggles,
+            "Enable SoloBoost LandSandBoat Lua module (modules/custom/lua/solo_boost.lua)",
+            self.solo_boost_var,
+        ).pack(anchor="w", pady=1)
+        self._make_checkbox(
+            toggles,
+            "Clone LandSandBoat repository via git if missing",
+            self.clone_lsb_var,
+        ).pack(anchor="w", pady=1)
+        self._make_checkbox(
+            toggles,
+            "Apply Windows HKLM COM / ThreadingModel=Apartment registry keys (requires Admin)",
+            self.apply_reg_var,
+        ).pack(anchor="w", pady=1)
+        self._make_checkbox(
+            toggles,
+            "Dry-run mode (preview all steps without modifying disk or registry)",
+            self.dry_run_var,
+        ).pack(anchor="w", pady=1)
 
-        self.setup_log = self._make_log_box(self.tab_setup)
+        actions = tk.Frame(self.tab_setup, bg=PALETTE["ground"])
+        actions.pack(fill=tk.X, pady=(10, 10))
+        self.install_btn = self._make_button(
+            actions, "Generate & Sign Kit", self._on_install, primary=True
+        )
+        self._pack_btn(self.install_btn, side=tk.LEFT)
+
+        self.preflight_btn = self._make_button(
+            actions, "Run Preflight Checks", self._on_run_diagnostics, primary=False
+        )
+        self._pack_btn(self.preflight_btn, side=tk.LEFT, padx=(10, 0))
+
+        self.setup_log = self._make_telemetry_console(
+            self.tab_setup,
+            "TELEMETRY LOG  //  STATUS           | STEP                | DETAIL",
+        )
         self._append_log(
             self.setup_log,
-            "Ready. Choose a preset and click 'Generate & Sign Kit' to write upstream-safe Lua "
-            "overrides, the solo_boost.lua module, launchers, and an ML-DSA-87 manifest.",
+            "STANDBY: Select a solo preset and click GENERATE & SIGN KIT to emit upstream-safe "
+            "Lua overrides, solo_boost.lua module, health-checked launchers, and an ML-DSA-87 manifest.",
             "muted",
         )
 
     def _build_diag_tab(self) -> None:
-        bar = ttk.Frame(self.tab_diag)
-        bar.pack(fill=tk.X, pady=(0, 8))
+        bar = tk.Frame(self.tab_diag, bg=PALETTE["ground"])
+        bar.pack(fill=tk.X, pady=(0, 10))
 
-        self.diag_run_btn = ttk.Button(
-            bar,
-            text="Run Diagnostics",
-            style="Accent.TButton",
-            command=self._on_run_diagnostics,
+        self.diag_run_btn = self._make_button(
+            bar, "Run Diagnostics", self._on_run_diagnostics, primary=True
         )
-        self.diag_run_btn.pack(side=tk.LEFT)
+        self._pack_btn(self.diag_run_btn, side=tk.LEFT)
 
-        self.fix_reg_btn = ttk.Button(
-            bar,
-            text="Apply FFXI Registry Fixes",
-            command=self._on_apply_registry_fix,
+        self.fix_reg_btn = self._make_button(
+            bar, "Apply FFXI Registry Fixes", self._on_apply_registry_fix, primary=False
         )
-        self.fix_reg_btn.pack(side=tk.LEFT, padx=(10, 0))
+        self._pack_btn(self.fix_reg_btn, side=tk.LEFT, padx=(10, 0))
 
-        self.export_diag_btn = ttk.Button(
-            bar,
-            text="Export JSON Report",
-            command=self._on_export_diag,
+        self.export_diag_btn = self._make_button(
+            bar, "Export JSON Report", self._on_export_diag, primary=False, track_busy=False
         )
-        self.export_diag_btn.pack(side=tk.RIGHT)
+        self._pack_btn(self.export_diag_btn, side=tk.RIGHT)
 
-        self.diag_log = self._make_log_box(self.tab_diag)
+        self.diag_log = self._make_telemetry_console(
+            self.tab_diag,
+            "DIAGNOSTICS TABLE  //  STATE  | SUBSYSTEM                         | OBSERVATION",
+        )
         self._append_log(
             self.diag_log,
-            "Click 'Run Diagnostics' to inspect OS, VC++ x86, DirectPlay, MariaDB, Git, "
-            "FFXI DLLs, LandSandBoat binaries, COM ThreadingModel, TCP ports, and manifest integrity.",
+            "STANDBY: Click RUN DIAGNOSTICS to inspect OS, VC++ x86, DirectPlay, MariaDB, Git, "
+            "FFXI DLLs, LandSandBoat binaries, COM ThreadingModel, TCP ports, and ML-DSA-87 integrity.",
             "muted",
         )
 
     def _build_manifest_tab(self) -> None:
-        card = ttk.Frame(self.tab_manifest, style="Card.TFrame", padding=12)
-        card.pack(fill=tk.X, pady=(0, 8))
-        ttk.Label(card, text="KIT MANIFEST PATH (ML-DSA-87 + SHA-384)", style="Section.TLabel").pack(anchor="w")
-        row = ttk.Frame(card, style="Card.TFrame")
-        row.pack(fill=tk.X, pady=(6, 0))
-        ttk.Entry(row, textvariable=self.manifest_path_var).pack(side=tk.LEFT, fill=tk.X, expand=True)
-        ttk.Button(row, text="Browse...", command=self._browse_manifest).pack(side=tk.LEFT, padx=(8, 0))
-        self.verify_btn = ttk.Button(
-            row,
-            text="Verify Signature & Hashes",
-            style="Accent.TButton",
-            command=self._on_verify_manifest,
-        )
-        self.verify_btn.pack(side=tk.LEFT, padx=(8, 0))
+        outer, inner = self._make_panel(self.tab_manifest, pad=12)
+        outer.pack(fill=tk.X, pady=(0, 10))
 
-        self.manifest_log = self._make_log_box(self.tab_manifest)
+        tk.Label(
+            inner,
+            text="CNSA 2.0 KIT MANIFEST VERIFICATION (FIPS 204 ML-DSA-87 + SHA-384)",
+            bg=PALETTE["panel"],
+            fg=PALETTE["azure"],
+            font=FONT_MONO_BOLD,
+        ).pack(anchor="w")
+
+        row = tk.Frame(inner, bg=PALETTE["panel"])
+        row.pack(fill=tk.X, pady=(8, 0))
+        self._make_entry(row, self.manifest_path_var).pack(
+            side=tk.LEFT, fill=tk.X, expand=True, ipady=5
+        )
+        browse_m = self._make_button(
+            row, "Browse...", self._browse_manifest, primary=False, track_busy=False
+        )
+        self._pack_btn(browse_m, side=tk.LEFT, padx=(8, 0))
+
+        self.verify_btn = self._make_button(
+            row, "Verify Signature & Hashes", self._on_verify_manifest, primary=True
+        )
+        self._pack_btn(self.verify_btn, side=tk.LEFT, padx=(8, 0))
+
+        self.manifest_log = self._make_telemetry_console(
+            self.tab_manifest,
+            "INTEGRITY VERIFIER  //  FIPS 204 ML-DSA-87 (2592B PK / 4627B SIG) + SHA-384",
+        )
         self._append_log(
             self.manifest_log,
-            "Verifies the FIPS 204 ML-DSA-87 signature and SHA-384 digest of every generated "
+            "STANDBY: Verifies the ML-DSA-87 signature and SHA-384 digest of every generated "
             "Lua config, SoloBoost module, DB bootstrap script, and launcher.",
             "muted",
         )
 
-    def _make_log_box(self, parent: ttk.Frame) -> tk.Text:
-        frame = ttk.Frame(parent, style="Card.TFrame", padding=2)
-        frame.pack(fill=tk.BOTH, expand=True)
-
-        text = tk.Text(
-            frame,
-            bg=PALETTE["surface"],
-            fg=PALETTE["fg"],
-            insertbackground=PALETTE["fg"],
-            selectbackground=PALETTE["border"],
-            relief="flat",
-            wrap=tk.WORD,
-            font=("Consolas", 10),
-            padx=10,
-            pady=8,
-            state=tk.DISABLED,
-        )
-        scroll = ttk.Scrollbar(frame, orient=tk.VERTICAL, command=text.yview)
-        text.configure(yscrollcommand=scroll.set)
-        scroll.pack(side=tk.RIGHT, fill=tk.Y)
-        text.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
-
-        text.tag_configure("pass", foreground=PALETTE["pass"])
-        text.tag_configure("warn", foreground=PALETTE["warn"])
-        text.tag_configure("fail", foreground=PALETTE["fail"])
-        text.tag_configure("skip", foreground=PALETTE["skip"])
-        text.tag_configure("muted", foreground=PALETTE["muted"])
-        text.tag_configure("accent", foreground=PALETTE["accent"], font=("Consolas", 10, "bold"))
-        return text
+    # ------------------------------------------------------------------
+    # Tab & Console Helpers
+    # ------------------------------------------------------------------
 
     def _select_initial_tab(self, tab_name: str) -> None:
-        mapping = {"installer": 0, "troubleshooter": 1, "manifest": 2}
-        self.notebook.select(mapping.get(tab_name, 0))
+        key = tab_name if tab_name in self._tab_frames else "installer"
+        self._active_tab = key
+        for name, frame in self._tab_frames.items():
+            frame.pack_forget()
+            btn, indicator = self._tab_buttons[name]
+            if name == key:
+                btn.configure(
+                    bg=PALETTE["azure_fill"],
+                    fg=PALETTE["ink_primary"],
+                    highlightbackground=PALETTE["azure"],
+                )
+                indicator.configure(bg=PALETTE["azure"])
+            else:
+                btn.configure(
+                    bg=PALETTE["panel"],
+                    fg=PALETTE["ink_muted"],
+                    highlightbackground=PALETTE["border"],
+                )
+                indicator.configure(bg=PALETTE["border"])
+        self._tab_frames[key].pack(fill=tk.BOTH, expand=True)
 
     def _append_log(self, widget: tk.Text, message: str, tag: str | None = None) -> None:
         widget.configure(state=tk.NORMAL)
@@ -459,8 +788,12 @@ class VanadielApp:
     def _set_busy(self, busy: bool) -> None:
         self._busy = busy
         state = tk.DISABLED if busy else tk.NORMAL
-        for btn in (self.install_btn, self.preflight_btn, self.diag_run_btn, self.fix_reg_btn, self.verify_btn):
+        for btn in self._action_buttons:
             btn.configure(state=state)
+
+    # ------------------------------------------------------------------
+    # Thread-Safe Queue Worker Pattern (ZERO cross-thread UI access)
+    # ------------------------------------------------------------------
 
     def _run_in_worker(self, fn: Callable[[], None]) -> None:
         if self._busy:
@@ -491,7 +824,7 @@ class VanadielApp:
         if kind == "progress":
             pct, msg = payload
             self.progress_var.set(pct)
-            self.status_var.set(msg)
+            self.status_var.set(msg.upper())
         elif kind == "log":
             target_box, msg, tag = payload
             widget = {
@@ -515,10 +848,14 @@ class VanadielApp:
             title, msg = payload
             messagebox.showinfo(title, msg, parent=self.root)
         elif kind == "error":
-            self.status_var.set(f"Error: {payload}")
+            self.status_var.set(f"ERROR // {payload}")
             messagebox.showerror("Operation Failed", str(payload), parent=self.root)
         elif kind == "done":
             self._set_busy(False)
+
+    # ------------------------------------------------------------------
+    # User Actions
+    # ------------------------------------------------------------------
 
     def _on_preset_selected(self, _event: Any = None) -> None:
         preset = get_preset(self.preset_var.get())
@@ -552,7 +889,11 @@ class VanadielApp:
         if elevate_as_admin():
             self.root.destroy()
         else:
-            messagebox.showerror("Elevation Failed", "Could not relaunch with Administrator privileges.", parent=self.root)
+            messagebox.showerror(
+                "Elevation Failed",
+                "Could not relaunch with Administrator privileges.",
+                parent=self.root,
+            )
 
     def _build_config_from_ui(self) -> InstallConfig:
         base_preset = get_preset(self.preset_var.get())
@@ -582,7 +923,11 @@ class VanadielApp:
         dry_run = self.dry_run_var.get()
         apply_reg = self.apply_reg_var.get()
         self._clear_log(self.setup_log)
-        self._append_log(self.setup_log, f"Starting kit setup -> {config.install_path} (preset: {config.preset.name})", "accent")
+        self._append_log(
+            self.setup_log,
+            f"EXEC // KIT SETUP -> {config.install_path}  (PRESET: {config.preset.name.upper()})",
+            "accent",
+        )
 
         def work() -> None:
             report = install_kit(
@@ -605,28 +950,34 @@ class VanadielApp:
         for step in report.steps:
             self._append_log(
                 self.setup_log,
-                f"[{step.status.value:<15}] {step.step}: {step.message}",
+                f"[{step.status.value:<15}]  {step.step:<18} | {step.message}",
                 tag_map[step.status],
             )
-        self._append_log(self.setup_log, "-" * 72, "muted")
-        overall_tag = "pass" if report.overall_status == "READY" else "warn" if report.overall_status != "FAILED" else "fail"
-        self._append_log(self.setup_log, f"Overall status: {report.overall_status}", overall_tag)
+        self._append_log(self.setup_log, "-" * 84, "skip")
+        overall_tag = (
+            "pass"
+            if report.overall_status == "READY"
+            else "warn"
+            if report.overall_status != "FAILED"
+            else "fail"
+        )
+        self._append_log(self.setup_log, f"OVERALL STATUS   : {report.overall_status}", overall_tag)
         if report.public_key_sha384:
             self._append_log(
                 self.setup_log,
-                f"ML-DSA-87 manifest: {report.manifest_path} (pubkey SHA-384 {report.public_key_sha384[:24]}...)",
+                f"ML-DSA-87 SIGNED : {report.manifest_path}  (PK SHA-384 {report.public_key_sha384[:24]}...)",
                 "accent",
             )
-        self.status_var.set(f"Setup finished: {report.overall_status}")
+        self.status_var.set(f"SETUP COMPLETE // {report.overall_status}")
 
     def _on_run_diagnostics(self) -> None:
         target = Path(self.target_var.get().strip() or str(DEFAULT_INSTALL_PATH))
-        self.notebook.select(1)
+        self._select_initial_tab("troubleshooter")
         self._clear_log(self.diag_log)
-        self._append_log(self.diag_log, f"Running preflight & troubleshooter diagnostics for {target}...", "accent")
+        self._append_log(self.diag_log, f"SCAN // DIAGNOSTICS TARGET -> {target}", "accent")
 
         def work() -> None:
-            self._events.put(("progress", (25, "Inspecting environment and registry...")))
+            self._events.put(("progress", (25, "Inspecting environment, ports, and COM registry...")))
             report = run_preflight(target)
             self._events.put(("progress", (100, "Diagnostics complete.")))
             self._events.put(("diag_report", report))
@@ -641,14 +992,18 @@ class VanadielApp:
             CheckStatus.SKIP: "skip",
         }
         for chk in report.checks:
-            self._append_log(self.diag_log, f"[{chk.status.value:<4}] {chk.name}: {chk.summary}", tag_map[chk.status])
+            self._append_log(
+                self.diag_log,
+                f"[{chk.status.value:<4}]  {chk.name:<34} | {chk.summary}",
+                tag_map[chk.status],
+            )
             if chk.remediation and chk.status in (CheckStatus.WARN, CheckStatus.FAIL):
-                self._append_log(self.diag_log, f"       Fix: {chk.remediation}", "muted")
+                self._append_log(self.diag_log, f"        FIX -> {chk.remediation}", "muted")
         counts = report.summary_counts()
-        self._append_log(self.diag_log, "-" * 72, "muted")
+        self._append_log(self.diag_log, "-" * 84, "skip")
         self._append_log(
             self.diag_log,
-            f"Summary: {counts['PASS']} pass | {counts['WARN']} warn | {counts['FAIL']} fail | {counts['SKIP']} skip",
+            f"SUMMARY // PASS:{counts['PASS']}  WARN:{counts['WARN']}  FAIL:{counts['FAIL']}  SKIP:{counts['SKIP']}",
             "accent",
         )
 
@@ -670,14 +1025,28 @@ class VanadielApp:
 
         def work() -> None:
             self._events.put(("progress", (40, "Writing FFXI COM registry keys...")))
-            ops = build_registry_plan(target / "FINAL FANTASY XI", target / "SquareEnix" / "PlayOnlineViewer")
+            ops = build_registry_plan(
+                target / "FINAL FANTASY XI", target / "SquareEnix" / "PlayOnlineViewer"
+            )
             results = apply_registry_plan(ops, dry_run=False)
             ok = sum(1 for r in results if r.applied)
             for res in results:
                 tag = "pass" if res.applied else "fail"
                 detail = res.error or res.operation.value_data
-                self._events.put(("log", ("diag", f"[{'OK' if res.applied else 'FAIL'}] {res.operation.description}: {detail}", tag)))
-            self._events.put(("progress", (100, f"Registry update complete ({ok}/{len(results)} applied).")))
+                state_lbl = "DONE" if res.applied else "FAIL"
+                self._events.put(
+                    (
+                        "log",
+                        (
+                            "diag",
+                            f"[{state_lbl:<4}]  {res.operation.description:<34} | {detail}",
+                            tag,
+                        ),
+                    )
+                )
+            self._events.put(
+                ("progress", (100, f"Registry update complete ({ok}/{len(results)} applied)."))
+            )
 
         self._run_in_worker(work)
 
@@ -693,12 +1062,12 @@ class VanadielApp:
         )
         if filename:
             Path(filename).write_text(self._last_report.to_json() + "\n", encoding="utf-8")
-            self.status_var.set(f"Exported diagnostics to {filename}")
+            self.status_var.set(f"EXPORTED DIAGNOSTICS // {filename}")
 
     def _on_verify_manifest(self) -> None:
         manifest_path = Path(self.manifest_path_var.get().strip())
         self._clear_log(self.manifest_log)
-        self._append_log(self.manifest_log, f"Verifying ML-DSA-87 manifest: {manifest_path}", "accent")
+        self._append_log(self.manifest_log, f"VERIFY // ML-DSA-87 MANIFEST -> {manifest_path}", "accent")
 
         def work() -> None:
             self._events.put(("progress", (50, "Verifying ML-DSA-87 signature and SHA-384 digests...")))
@@ -710,22 +1079,27 @@ class VanadielApp:
 
     def _render_manifest_result(self, res: Any) -> None:
         verdict_tag = "pass" if res.valid else "fail"
-        self._append_log(self.manifest_log, f"VERDICT: {'VALID' if res.valid else 'INVALID'}", verdict_tag)
+        self._append_log(
+            self.manifest_log, f"VERDICT     : {'VALID' if res.valid else 'INVALID'}", verdict_tag
+        )
         self._append_log(
             self.manifest_log,
-            f"Signature ({res.algorithm or 'unknown'}): {'VALID' if res.signature_valid else 'INVALID'}",
+            f"SIGNATURE   : {res.algorithm or 'UNKNOWN'} -> {'VALID' if res.signature_valid else 'INVALID'}",
             "pass" if res.signature_valid else "fail",
         )
         if res.public_key_fingerprint:
-            self._append_log(self.manifest_log, f"Public key SHA-384: {res.public_key_fingerprint}", "muted")
+            self._append_log(
+                self.manifest_log, f"PK SHA-384  : {res.public_key_fingerprint}", "muted"
+            )
+        self._append_log(self.manifest_log, "-" * 84, "skip")
         for rel in res.checked_files:
-            self._append_log(self.manifest_log, f"[OK] {rel}", "pass")
+            self._append_log(self.manifest_log, f"[VALID   ]  {rel}", "pass")
         for rel in res.missing_files:
-            self._append_log(self.manifest_log, f"[MISSING] {rel}", "fail")
+            self._append_log(self.manifest_log, f"[MISSING ]  {rel}", "fail")
         for rel in res.tampered_files:
-            self._append_log(self.manifest_log, f"[TAMPERED] {rel}", "fail")
+            self._append_log(self.manifest_log, f"[TAMPERED]  {rel}", "fail")
         for err in res.errors:
-            self._append_log(self.manifest_log, f"ERROR: {err}", "fail")
+            self._append_log(self.manifest_log, f"[ERROR   ]  {err}", "fail")
 
     def run(self) -> None:
         self.root.mainloop()
